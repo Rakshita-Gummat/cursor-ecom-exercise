@@ -1,0 +1,142 @@
+import os
+import sqlite3
+import pandas as pd
+
+DB_PATH = "ecommerce.db"
+DATA_DIR = "data"
+CSV_FILES = {
+    "customers": "customers.csv",
+    "products": "products.csv",
+    "orders": "orders.csv",
+    "order_items": "order_items.csv",
+    "payments": "payments.csv",
+}
+
+CREATE_TABLE_QUERIES = [
+    """
+    CREATE TABLE customers (
+        customer_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        phone TEXT,
+        city TEXT,
+        signup_date TEXT
+    )
+    """,
+    """
+    CREATE TABLE products (
+        product_id INTEGER PRIMARY KEY,
+        product_name TEXT NOT NULL,
+        category TEXT,
+        price REAL NOT NULL,
+        stock_qty INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE orders (
+        order_id INTEGER PRIMARY KEY,
+        customer_id INTEGER NOT NULL,
+        order_date TEXT NOT NULL,
+        order_status TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+    )
+    """,
+    """
+    CREATE TABLE order_items (
+        order_item_id INTEGER PRIMARY KEY,
+        order_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL,
+        unit_price REAL NOT NULL,
+        FOREIGN KEY (order_id) REFERENCES orders(order_id),
+        FOREIGN KEY (product_id) REFERENCES products(product_id)
+    )
+    """,
+    """
+    CREATE TABLE payments (
+        payment_id INTEGER PRIMARY KEY,
+        order_id INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        amount REAL NOT NULL,
+        payment_date TEXT NOT NULL,
+        payment_status TEXT NOT NULL,
+        FOREIGN KEY (order_id) REFERENCES orders(order_id)
+    )
+    """,
+]
+
+DROP_ORDER = ["payments", "order_items", "orders", "products", "customers"]
+
+def main():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON;")
+    cur = conn.cursor()
+
+    for table in DROP_ORDER:
+        cur.execute(f"DROP TABLE IF EXISTS {table};")
+
+    for query in CREATE_TABLE_QUERIES:
+        cur.execute(query)
+
+    for table, filename in CSV_FILES.items():
+        csv_path = os.path.join(DATA_DIR, filename)
+        df = pd.read_csv(csv_path)
+        df.to_sql(table, conn, if_exists="append", index=False)
+
+    report_counts(cur)
+    report_fk_violations(cur)
+
+    conn.commit()
+    conn.close()
+
+def report_counts(cur):
+    print("Row counts:")
+    for table in ["customers", "products", "orders", "order_items", "payments"]:
+        cur.execute(f"SELECT COUNT(*) FROM {table};")
+        count = cur.fetchone()[0]
+        print(f"  {table}: {count}")
+
+def report_fk_violations(cur):
+    print("\nForeign key violations:")
+    checks = [
+        (
+            "orders.customer_id -> customers.customer_id",
+            """
+            SELECT COUNT(*) FROM orders o
+            LEFT JOIN customers c ON o.customer_id = c.customer_id
+            WHERE c.customer_id IS NULL;
+            """,
+        ),
+        (
+            "order_items.order_id -> orders.order_id",
+            """
+            SELECT COUNT(*) FROM order_items oi
+            LEFT JOIN orders o ON oi.order_id = o.order_id
+            WHERE o.order_id IS NULL;
+            """,
+        ),
+        (
+            "order_items.product_id -> products.product_id",
+            """
+            SELECT COUNT(*) FROM order_items oi
+            LEFT JOIN products p ON oi.product_id = p.product_id
+            WHERE p.product_id IS NULL;
+            """,
+        ),
+        (
+            "payments.order_id -> orders.order_id",
+            """
+            SELECT COUNT(*) FROM payments pay
+            LEFT JOIN orders o ON pay.order_id = o.order_id
+            WHERE o.order_id IS NULL;
+            """,
+        ),
+    ]
+
+    for label, query in checks:
+        cur.execute(query)
+        violations = cur.fetchone()[0]
+        print(f"  {label}: {violations}")
+
+if __name__ == "__main__":
+    main()
